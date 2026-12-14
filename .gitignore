@@ -1,0 +1,8 @@
+# The APK is distributed as a GitHub Release asset, not committed to git.
+*.apk
+
+# Local model downloads (gated, CC BY-NC) and build artifacts must never be committed.
+phonon-40m-ar/
+android-sdk/
+gradle-home/
+xn-ptts/

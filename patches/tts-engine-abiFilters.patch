@@ -1,0 +1,15 @@
+diff --git a/android/tts-engine/build.gradle.kts b/android/tts-engine/build.gradle.kts
+index fc85712..db2510c 100644
+--- a/android/tts-engine/build.gradle.kts
++++ b/android/tts-engine/build.gradle.kts
+@@ -30,6 +30,10 @@ android {
+         versionCode = 1
+         versionName = workspaceVersion
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
++        // libptts_ffi.so only exists for these two ABIs (see android/README.md).
++        ndk {
++            abiFilters += listOf("arm64-v8a", "x86_64")
++        }
+     }
+     // What android/build.sh writes.
+     sourceSets["main"].jniLibs.srcDir("../jniLibs")
