@@ -56,6 +56,24 @@
 
 ## بعد تثبيت الـ APK على التليفون
 
+## تحديث: البناء المدمج بالموديل (Bundled APK)
+
+1. طبّق باتش `patches/bundled-model.patch` على كلون `xn-ptts` (بيضيف هوك
+   `ensureInstalled` في `ModelStore.await`، و`Model.installBundled`، وتشغيله من
+   `SettingsActivity` و`DataActivity`، و`versionCode = 2` و`noCompress` وفلتر
+   المعماريات في `build.gradle.kts`).
+2. حط الملفات الأربعة في `android/tts-engine/src/main/assets/model/` بالأسماء
+   بالظبط: `config.json`، `tokenizer.json`، `model.q8.gguf`،
+   `default-voice.safetensors`.
+3. ابنِ الـ Release: `./gradlew :tts-engine:assembleRelease` — الناتج
+   `Phonon-TTS-0.8.5-AR-bundled.apk` (92.9MB، versionCode‏ 2، ‏SHA-256:
+   `33C6ADA27D5C6ABA7BE0147E621456877C3C233A1C1497CE432BA1E14993050E`).
+   اتحقق إن بصمة كل ملف أصول جوه الـ APK مطابقة للأصل (مقارنة SHA-256 لكل entry).
+4. على التليفون: ثبّت الـ APK وافتح التطبيق مرة — بيستخرج الموديل المدمج تلقائيًا
+   (~75MB) وبيبقى جاهز من غير Import. الأوزان مش بتت-commit في الريبو أبدًا،
+   الـ APK المدمج بينزل كـ Release asset بس.
+
 1. افتح Phonon TTS ← **Import a checkpoint folder** ← اختار فولدر `phonon-40m-ar`.
+   (ده مسار النسخة العادية من غير موديل مدمج؛ النسخة المدمجة بتستخرجه بنفسها.)
 2. إعدادات التليفون ← Text-to-speech output ← المحرك المفضّل = **Phonon TTS**، اللغة = **العربية**.
 3. في Moon+ Reader افتح الكتاب ← Read aloud/Speak، واختار الصوت `ar-default`.

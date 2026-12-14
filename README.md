@@ -72,17 +72,42 @@ export ANDROID_HOME=/مسار/الـSDK        # منصّة 36
 ./gradlew :tts-engine:assembleRelease
 ```
 
-التعديل المحلي الوحيد على الريبو الرسمي هو إضافة فلتر المعماريات
-`abiFilters = ["arm64-v8a", "x86_64"]` في `android/tts-engine/build.gradle.kts`
-(لأن `libptts_ffi.so` موجود للمعماريتين دول بس) — الباتش جاهز في
-[`patches/tts-engine-abiFilters.patch`](patches/tts-engine-abiFilters.patch).
+التعديلات المحلية على الريبو الرسمي (كلها في باتش واحد
+[`patches/bundled-model.patch`](patches/bundled-model.patch)، بيتطبق بـ `git apply`):
+
+- فلتر معماريات `abiFilters = ["arm64-v8a", "x86_64"]` و`versionCode = 2` و
+  `noCompress` لملفات الموديل في `android/tts-engine/build.gradle.kts`
+  (لأن `libptts_ffi.so` موجود للمعماريتين دول بس).
+- كود استخراج موديل مدمج في الـ APK عند أول تشغيل: هوك `ensureInstalled`
+  في `ModelStore.await`، وتنفيذ `Model.installBundled` اللي بينسخ
+  `assets/model` لمجلد التطبيق عبر نفس مسار `Model.install` الرسمي.
+
+## البناء المدمج (APK فيه الموديل)
+
+عشان تعمل نسخة الـ APK المدمج فيها الموديل وتركب وتشتغل على طول:
+
+1. طبّق الباتش اللي فوق على كلون `xn-ptts`.
+2. حط ملفات الموديل الأربعة في `android/tts-engine/src/main/assets/model/`
+   **بالأسماء بالظبط**: `config.json`، `tokenizer.json`، `model.q8.gguf`،
+   `default-voice.safetensors` (لو ملف الصوت نازل باسم مكرر الامتداد،
+   عدّل اسمه لده — المهم الاسم النهائي جوه الأصول يبقى `default-voice.safetensors`).
+3. ابنِ الـ Release عادي: `./gradlew :tts-engine:assembleRelease`.
+
+أول مرة التطبيق يشتغل (فتح التطبيق، سؤال إعدادات النظام عن اللغات، أو أول طلب
+نطق من Moon+) بيستخرج الأصول دي مرة واحدة (~75MB، محتاج مساحة فاضية قدها)
+بعد كده الموديل جاهز من غير أي استيراد يدوي. النسخة المدمجة المنشورة هنا هي
+Release ‏`v0.8.5-ar-bundled` وملفها `Phonon-TTS-0.8.5-AR-bundled.apk`
+(92.9MB، SHA-256:
+`33C6ADA27D5C6ABA7BE0147E621456877C3C233A1C1497CE432BA1E14993050E`).
+الأوزان نفسها **مش في سورس الريبو** — بتتحط محليًا وقت البناء بس.
 
 ## التراخيص
 
 - كود الـ runtime والتطبيق من [`gradium-ai/xn-ptts`](https://github.com/gradium-ai/xn-ptts):
  MIT أو Apache-2.0 (شوف `LICENSE-MIT` و`LICENSE-APACHE` هناك).
 - أوزان الموديل [`gradium/phonon-40m-ar`](https://huggingface.co/gradium/phonon-40m-ar):
-  **CC BY-NC 4.0** (غير تجاري) — **مش موجودة في الريبو ده**.
+  **CC BY-NC 4.0** (غير تجاري) — مش موجودة في سورس الريبو، وموجودة بس
+  جوه الـ APK المدمج في الـ Release المذكور فوق (للمشاركة غير التجارية).
 - الـ APK ده مبني محليًا من السورس المذكور لأعلى وموقّع بتوقيع Debug شخصي،
   للاستخدام الشخصي على الجهاز.
 

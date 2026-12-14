@@ -1,0 +1,160 @@
+diff --git a/android/engine-common/ai/gradium/phonon/engine/ModelStore.kt b/android/engine-common/ai/gradium/phonon/engine/ModelStore.kt
+index 54f3aaf..19ecb52 100644
+--- a/android/engine-common/ai/gradium/phonon/engine/ModelStore.kt
++++ b/android/engine-common/ai/gradium/phonon/engine/ModelStore.kt
+@@ -60,8 +60,16 @@ open class ModelStore<T : AutoCloseable>(
+         return pending
+     }
+ 
++    /**
++     * Hook for a store that carries a bundled checkpoint: extract it first if nothing is
++     * installed yet. [await] runs on background threads (synthesis, voice queries), never the
++     * main one, so a one-time copy here fits the wait the docs already promise. Default: no-op.
++     */
++    open fun ensureInstalled(context: Context) {}
++
+     /** The loaded model, waiting for a load in progress. Null when none could be loaded. */
+     fun await(context: Context): T? {
++        ensureInstalled(context)
+         try {
+             load(context)?.get(LOAD_TIMEOUT_S, TimeUnit.SECONDS)
+         } catch (e: Exception) {
+diff --git a/android/tts-engine/build.gradle.kts b/android/tts-engine/build.gradle.kts
+index fc85712..699f81d 100644
+--- a/android/tts-engine/build.gradle.kts
++++ b/android/tts-engine/build.gradle.kts
+@@ -27,14 +27,23 @@ android {
+         applicationId = "ai.gradium.phonon.tts"
+         minSdk = 24
+         targetSdk = 36
+-        versionCode = 1
++        versionCode = 2
+         versionName = workspaceVersion
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
++        // libptts_ffi.so only exists for these two ABIs (see android/README.md).
++        ndk {
++            abiFilters += listOf("arm64-v8a", "x86_64")
++        }
+     }
+     // What android/build.sh writes.
+     sourceSets["main"].jniLibs.srcDir("../jniLibs")
+     // What both engine apps share: the model folder and its import.
+     sourceSets["main"].java.srcDir("../engine-common")
++    androidResources {
++        // A checkpoint bundled under assets/model is copied out on first use; store it
++        // uncompressed so that one-time copy is a straight read/write.
++        noCompress += listOf("gguf", "safetensors", "json")
++    }
+     buildTypes {
+         release {
+             isMinifyEnabled = true
+diff --git a/android/tts-engine/src/main/java/ai/gradium/phonon/tts/DataActivity.kt b/android/tts-engine/src/main/java/ai/gradium/phonon/tts/DataActivity.kt
+index 9b2622f..80838d5 100644
+--- a/android/tts-engine/src/main/java/ai/gradium/phonon/tts/DataActivity.kt
++++ b/android/tts-engine/src/main/java/ai/gradium/phonon/tts/DataActivity.kt
+@@ -15,6 +15,8 @@ class DataActivity : Activity() {
+         super.onCreate(savedInstanceState)
+         when (intent.action) {
+             TextToSpeech.Engine.ACTION_CHECK_TTS_DATA -> {
++                // One-time extraction of a bundled checkpoint, so the settings see its languages.
++                Model.installBundled(this)
+                 val installed = Model.languages(this)
+                 val result = Intent()
+                     .putStringArrayListExtra(TextToSpeech.Engine.EXTRA_AVAILABLE_VOICES, iso3(installed))
+diff --git a/android/tts-engine/src/main/java/ai/gradium/phonon/tts/Model.kt b/android/tts-engine/src/main/java/ai/gradium/phonon/tts/Model.kt
+index 53ca137..a619062 100644
+--- a/android/tts-engine/src/main/java/ai/gradium/phonon/tts/Model.kt
++++ b/android/tts-engine/src/main/java/ai/gradium/phonon/tts/Model.kt
+@@ -4,6 +4,7 @@ import ai.gradium.phonon.PhononTTS
+ import ai.gradium.phonon.engine.ModelStore
+ import android.content.Context
+ import android.system.Os
++import android.util.Log
+ import org.json.JSONObject
+ import java.io.File
+ import java.util.Locale
+@@ -30,6 +31,46 @@ object Model : ModelStore<Loaded>("PhononModel", ::missing, ::open) {
+     fun languages(context: Context): List<String> =
+         if (installed(context)) languagesOf(dir(context)) else emptyList()
+ 
++    private const val TAG = "PhononModel"
++
++    /** Folder inside `assets/` holding a checkpoint bundled into the APK, when there is one. */
++    private const val BUNDLED_DIR = "model"
++
++    override fun ensureInstalled(context: Context) = installBundled(context)
++
++    /**
++     * Copy a checkpoint bundled in `assets/model` into the installed folder, once, through the
++     * same [install] path a folder import uses. A no-op when a model is already installed or
++     * when the APK carries no bundled checkpoint. Runs on the calling thread: callers pass a
++     * background thread, or the synthesis thread through [ensureInstalled].
++     */
++    fun installBundled(context: Context) {
++        if (installed(context)) return
++        synchronized(this) {
++            if (installed(context)) return
++            val names = try {
++                context.assets.list(BUNDLED_DIR)?.toList()
++            } catch (e: Exception) {
++                Log.w(TAG, "no bundled model assets", e)
++                null
++            } ?: return
++            if ("config.json" !in names) return
++            try {
++                install(context) { into ->
++                    for (name in names) {
++                        // Top-level asset names only: keep the copy inside the staging folder.
++                        if (name != File(name).name) continue
++                        context.assets.open("$BUNDLED_DIR/$name").use { input ->
++                            File(into, name).outputStream().use { input.copyTo(it, 1 shl 20) }
++                        }
++                    }
++                }
++            } catch (e: Exception) {
++                Log.e(TAG, "installing the bundled model failed", e)
++            }
++        }
++    }
++
+     /** A language as Android names it, two or three letters, to one of [SUPPORTED], or null. */
+     fun code(language: String?): String? {
+         if (language.isNullOrEmpty()) return null
+diff --git a/android/tts-engine/src/main/java/ai/gradium/phonon/tts/SettingsActivity.kt b/android/tts-engine/src/main/java/ai/gradium/phonon/tts/SettingsActivity.kt
+index 528d6d1..e31cab9 100644
+--- a/android/tts-engine/src/main/java/ai/gradium/phonon/tts/SettingsActivity.kt
++++ b/android/tts-engine/src/main/java/ai/gradium/phonon/tts/SettingsActivity.kt
+@@ -50,6 +50,11 @@ class SettingsActivity : Activity() {
+         }
+         // Keeps clear of the status and navigation bars, which the app draws under.
+         setContentView(ScrollView(this).apply { fitsSystemWindows = true; addView(column) })
++        // Extract a checkpoint bundled in the APK, once, in the background.
++        thread {
++            Model.installBundled(this)
++            runOnUiThread { refresh() }
++        }
+         Model.load(this)
+     }
+ 
+@@ -65,13 +70,16 @@ class SettingsActivity : Activity() {
+         refresh()
+         thread {
+             val error = try {
+-                Model.install(this) { into ->
+-                    importFolder(contentResolver, tree, into, FILES, VOICE_DIRS) { name ->
+-                        importing = getString(R.string.copying, name)
+-                        runOnUiThread(::refresh)
++                // Serialized with a bundled-checkpoint extraction, which shares the staging folder.
++                synchronized(Model) {
++                    Model.install(this) { into ->
++                        importFolder(contentResolver, tree, into, FILES, VOICE_DIRS) { name ->
++                            importing = getString(R.string.copying, name)
++                            runOnUiThread(::refresh)
++                        }
+                     }
++                    Model.await(this)
+                 }
+-                Model.await(this)
+                 null
+             } catch (e: Exception) {
+                 e.message ?: e.toString()
